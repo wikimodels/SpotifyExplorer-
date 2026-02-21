@@ -1,0 +1,784 @@
+Ниже — техзадание для ИИ‑бота/скрипта на Python: что именно собрать из Spotify + Google Trends и как из этого считать неудовлетворённый спрос по жанрам/поджанрам.
+
+1. Цель и общая идея
+Цель: написать программу, которая для жанров/поджанров (например, внутри «джаза») оценивает неудовлетворённый спрос без юзер‑логов, только на основе:
+
+Spotify Web API (каталог, жанры, плейлисты, рекомендации);
+
+Google Trends (Web Search и YouTube Search через pytrends).
+
+Неудовлетворённый спрос по поджанру 
+c
+c:
+
+U
+c
+=
+max
+⁡
+(
+0
+,
+E
+c
+proxy
+−
+A
+c
+proxy
+)
+U 
+c
+ =max(0,E 
+c
+proxy
+ −A 
+c
+proxy
+ )
+где:
+
+E
+c
+proxy
+ ⁣
+E 
+c
+proxy
+  — «ожидаемый» уровень витринного присутствия по сигналам каталога и внешнего интереса;
+
+A
+c
+proxy
+ ⁣
+A 
+c
+proxy
+  — фактическое предложение в витрине (плейлисты/категории/рекомендации).
+
+2. Что бот должен уметь по Spotify
+2.1. Авторизация
+Инструкции боту:
+
+Зарегистрировать приложение на https://developer.spotify.com, получить client_id и client_secret.
+
+Использовать Client Credentials Flow (нам не нужны пользовательские данные): получить access_token и обновлять его по истечении срока.
+
+Все запросы к Web API отправлять с заголовком:
+
+Authorization: Bearer <access_token>.
+
+2.2. Получение жанров и поджанров
+Два источника жанров:
+
+Genre seeds:
+
+Вызвать GET /recommendations/available-genre-seeds.
+
+Получить массив строк genres: базовые жанры/поджанры Spotify.
+
+Жанры артистов:
+
+По выбранному корневому жанру (например, jazz) найти артистов:
+
+через GET /search с type=artist&q=genre:"jazz" или по имени/подборкам;
+
+Для артистов вызвать GET /artists и собрать поле genres (список строк).
+
+Дальше бот:
+
+строит список поджанров 
+c
+c, фильтруя/группируя жанровые строки, например:
+
+оставить строки, содержащие jazz → latin jazz, jazz fusion, vocal jazz и т.п.;
+
+опционально: агрегировать очень мелкие строки в более крупные кластеры (например, jazztronica, nu jazz → «modern jazz»).
+
+2.3. Оценка каталога 
+P
+c
+catalog
+P 
+c
+catalog
+ 
+Для каждого поджанра 
+c
+c бот должен:
+
+Найти треки по жанру/артистам:
+
+Вариант A (через артистов):
+
+взять всех артистов с жанром 
+c
+c;
+
+по ним через GET /artists/{id}/top-tracks и GET /artists/{id}/albums собрать треки;
+
+Вариант B (через поиск):
+
+GET /search с type=track&q=genre:"<c>" и пагинацией.
+
+Фильтровать по региону:
+
+По каждому треку смотреть available_markets и учитывать только те, где есть нужный market (например, DE).
+
+Посчитать:
+
+P
+c
+catalog
+P 
+c
+catalog
+  — число уникальных треков поджанра 
+c
+c в выбранном регионе.
+
+Этот показатель идёт в:
+
+компонент «размер каталога»;
+
+функцию 
+f
+(
+P
+c
+)
+f(P 
+c
+ ) (см. ниже).
+
+2.4. Плейлисты и витрина 
+A
+c
+proxy
+A 
+c
+proxy
+ 
+Бот должен оценить, насколько поджанр 
+c
+c представлен в плейлистах и категориях.
+
+Категории и плейлисты:
+
+GET /browse/categories — список категорий (jazz, chill, focus, dinner, и т.п.).
+
+Для каждой интересующей категории: GET /browse/categories/{id}/playlists.
+
+Для каждого плейлиста: GET /playlists/{id}/tracks.
+
+Маркировка треков плейлиста поджанром 
+c
+c:
+
+у трека берём артиста → GET /artists/{id} → жанры артиста;
+
+если жанры артиста содержат поджанр 
+c
+c (или попадают в кластер 
+c
+c) → считаем слот как принадлежащий 
+c
+c.
+
+Метрики предложения:
+
+Для каждого поджанра 
+c
+c бот считает:
+
+playlist_slots_c: общее число трек‑слотов поджанра 
+c
+c во всех выбранных плейлистах;
+
+playlist_coverage_c: доля треков поджанра 
+c
+c внутри «релевантных» категорий (например, в категории jazz поджанр latin jazz занимает X% треков).
+
+Такой агрегат можно взять за 
+A
+c
+proxy
+A 
+c
+proxy
+ :
+
+A
+c
+proxy
+=
+δ
+1
+⋅
+playlist_slots
+c
++
+δ
+2
+⋅
+playlist_coverage
+c
+A 
+c
+proxy
+ =δ 
+1
+ ⋅playlist_slots 
+c
+ +δ 
+2
+ ⋅playlist_coverage 
+c
+ 
+(коэффициенты можно оставить =1 для начала).
+
+2.5. Рекомендации и размер пула
+Дополнительно бот может использовать /recommendations как индикатор «эффективного» пула:
+
+Для каждого поджанра 
+c
+c:
+
+вызвать GET /recommendations с seed_genres=c&market=DE (или другим регионом);
+
+из ответа взять seeds[].initialPoolSize / afterFilteringSize / afterRelinkingSize (точные поля зависят от версии/обёртки).
+
+Это значение можно:
+
+использовать как P_c^{\text{effective}};
+
+учесть в 
+f
+(
+P
+c
+)
+f(P 
+c
+ ) вместо или вместе с простым счётом треков.
+
+3. Что бот должен уметь по Google Trends (pytrends)
+Бот использует pytrends для внешнего сигнала спроса.
+
+3.1. Инициализация pytrends
+Инструкции:
+
+pip install pytrends.
+
+В коде:
+
+python
+from pytrends.request import TrendReq
+pytrends = TrendReq(hl='en-US', tz=0)
+3.2. Interest over time (Web + YouTube)
+Для каждого поджанра 
+c
+c (строка запроса, например 'latin jazz'):
+
+Web Search:
+
+python
+kw = [c]
+pytrends.build_payload(kw, timeframe='today 12-m', geo='', gprop='')  # веб-поиск
+df_web = pytrends.interest_over_time()
+YouTube Search:
+
+python
+pytrends.build_payload(kw, timeframe='today 12-m', geo='', gprop='youtube')
+df_yt = pytrends.interest_over_time()
+Из каждого датафрейма бот считает:
+
+web_level_c: среднее значение индекса за период;
+
+web_trend_c: наклон (например, коэффициент линейной регрессии по времени);
+
+yt_level_c: средний индекс по YouTube;
+
+yt_trend_c: наклон по YouTube.
+
+3.3. Interest by region
+Опционально для гео‑аналитики:
+
+python
+pytrends.build_payload(kw, timeframe='today 12-m', geo='', gprop='youtube')
+df_region = pytrends.interest_by_region()
+Бот получает по странам индекс интереса 
+YTTrends
+c
+,
+c
+o
+u
+n
+t
+r
+y
+YTTrends 
+c,country
+ , который можно сравнивать с Spotify‑покрытием по странам.
+
+4. Формулы для ожидания 
+E
+c
+proxy
+E 
+c
+proxy
+  и предложения 
+A
+c
+proxy
+A 
+c
+proxy
+ 
+4.1. Ожидаемый спрос 
+E
+c
+proxy
+E 
+c
+proxy
+ 
+Простая линейная модель:
+
+E
+c
+proxy
+=
+a
+⋅
+P
+c
+catalog
++
+b
+⋅
+avgPopularity
+c
++
+c
+⋅
+web_level
+c
++
+d
+⋅
+yt_level
+c
++
+e
+⋅
+yt_trend
+c
+E 
+c
+proxy
+ =a⋅P 
+c
+catalog
+ +b⋅avgPopularity 
+c
+ +c⋅web_level 
+c
+ +d⋅yt_level 
+c
+ +e⋅yt_trend 
+c
+ 
+где бот должен:
+
+avgPopularity_c — средний popularity треков/артистов поджанра 
+c
+c из Spotify.
+
+коэффициенты 
+a
+,
+b
+,
+c
+,
+d
+,
+e
+a,b,c,d,e на старте можно считать равными 1 (потом калибровать).
+
+Интерпретация:
+
+больше контента → выше потенциал;
+
+более популярные артисты → выше потенциал;
+
+высокий интерес в вебе/YouTube → выше потенциал;
+
+положительный тренд → ещё небольшой бонус.
+
+4.2. Фактическое предложение 
+A
+c
+proxy
+A 
+c
+proxy
+ 
+Базовая версия:
+
+A
+c
+proxy
+=
+δ
+1
+⋅
+playlist_slots
+c
++
+δ
+2
+⋅
+playlist_coverage
+c
+A 
+c
+proxy
+ =δ 
+1
+ ⋅playlist_slots 
+c
+ +δ 
+2
+ ⋅playlist_coverage 
+c
+ 
+При желании добавить:
+
+rec_exposure_c — доля треков поджанра в top‑результатах /recommendations по популярным seed’ам (нужен отдельный проход). Тогда:
+
+A
+c
+proxy
+=
+δ
+1
+⋅
+playlist_slots
+c
++
+δ
+2
+⋅
+playlist_coverage
+c
++
+δ
+3
+⋅
+rec_exposure
+c
+A 
+c
+proxy
+ =δ 
+1
+ ⋅playlist_slots 
+c
+ +δ 
+2
+ ⋅playlist_coverage 
+c
+ +δ 
+3
+ ⋅rec_exposure 
+c
+ 
+5. Функция 
+f
+(
+P
+c
+)
+f(P 
+c
+ ) и окончательный U
+Бот должен добавить фактор каталога 
+f
+(
+P
+c
+)
+f(P 
+c
+ ), чтобы отличать:
+
+«контента мало» vs «контента много, но его не показывают».
+
+5.1. Простая кусочная функция
+Пусть:
+
+P
+c
+=
+P
+c
+catalog
+P 
+c
+ =P 
+c
+catalog
+ ;
+
+P
+ref
+P 
+ref
+  — медиана 
+P
+c
+P 
+c
+  по всем поджанрам;
+
+P
+min
+⁡
+P 
+min
+  — нижний порог (например, 10% перцентиль).
+
+Бот реализует:
+
+python
+def f_pc(P_c, P_min, P_ref, alpha=2.0, beta=0.5, eps=1e-6):
+    if P_c < P_min:
+        return alpha * (P_min / max(P_c, eps))
+    elif P_c <= P_ref:
+        return 1.0
+    else:
+        return beta + (1 - beta) * (P_ref / P_c)
+5.2. Неудовлетворённый спрос
+Бот считает:
+
+python
+U_c = max(0, E_c_proxy - A_c_proxy)
+U_c_prime = U_c * f_pc(P_c_catalog, P_min, P_ref)
+R_c = U_c / (E_c_proxy + eps)  # относительный недоспрос
+6. Логика пайплайна для бота
+Пошаговый алгоритм:
+
+Инициализация:
+
+Подключиться к Spotify Web API через Client Credentials.
+
+Инициализировать pytrends для Google Trends.
+
+Определение корневого жанра и поджанров:
+
+Задать корневой жанр (например, 'jazz').
+
+Собрать поджанры 
+c
+c из Spotify (genre seeds + жанры артистов, содержащие 'jazz').
+
+Для каждого поджанра 
+c
+c:
+3.1. Собрать треки и артистов поджанра:
+
+найти артистов/треки;
+
+фильтровать по региону;
+
+посчитать 
+P
+c
+catalog
+P 
+c
+catalog
+  и avgPopularity_c.
+
+3.2. Посчитать плейлистные характеристики:
+
+пройти по выбранным категориям/плейлистам;
+
+для каждого трека определить поджанр;
+
+посчитать playlist_slots_c, playlist_coverage_c → 
+A
+c
+proxy
+A 
+c
+proxy
+ .
+
+3.3. Получить Google Trends:
+
+web_level_c, web_trend_c по Web Search;
+
+yt_level_c, yt_trend_c по YouTube Search.
+
+3.4. Сформировать 
+E
+c
+proxy
+E 
+c
+proxy
+  и 
+A
+c
+proxy
+A 
+c
+proxy
+ .
+
+3.5. Записать все показатели в таблицу (например, pandas DataFrame).
+
+После прохода по всем 
+c
+c:
+
+вычислить 
+P
+min
+⁡
+P 
+min
+ , 
+P
+ref
+P 
+ref
+  по распределению P_c_catalog;
+
+для каждого 
+c
+c посчитать 
+f
+(
+P
+c
+)
+f(P 
+c
+ ), 
+U
+c
+U 
+c
+ , 
+U
+c
+′
+U 
+c
+′
+ , 
+R
+c
+R 
+c
+ .
+
+Вывод результатов:
+
+отсортировать поджанры по 
+U
+c
+′
+U 
+c
+′
+  и/или 
+R
+c
+R 
+c
+ ;
+
+для каждого вывести:
+
+name, P_c_catalog, E_c_proxy, A_c_proxy, U_c, U_c_prime, R_c, web_level_c, yt_level_c.
+
+сохранить результат в CSV.
+
+7. Рекомендации по реализации
+Ограничения Spotify:
+
+Уважать rate limits; при 429 — делать backoff.
+
+Кэшировать результаты по артистам/трек‑ID, чтобы не дёргать одно и то же.
+
+Ограничения Trends:
+
+Не спамить запросами: для десятков поджанров делать паузы между вызовами pytrends.
+
+Всегда фиксировать одинаковый timeframe и geo, чтобы сравнения были корректны.
+
+Нормализация:
+
+Все компоненты 
+E
+c
+proxy
+E 
+c
+proxy
+ /
+A
+c
+proxy
+A 
+c
+proxy
+  лучше предварительно нормировать (z‑score или min‑max), чтобы ни один источник (например, P_c) не доминировал чисто числом.
+
+Простота над точностью:
+
+На первом этапе не пытаться идеально калибровать коэффициенты, достаточно:
+
+a
+=
+b
+=
+c
+=
+d
+=
+e
+=
+1
+a=b=c=d=e=1;
+
+δ
+1
+=
+1
+,
+δ
+2
+=
+1
+δ 
+1
+ =1,δ 
+2
+ =1.
+
+Главное — получить ранжирование поджанров по 
+U
+c
+U 
+c
+  и sanity‑check глазами.
+
+Если нужно, можно следующим шагом расписать уже конкретный skeleton‑код на Python (структуру модулей/функций), под который бот будет генерировать реализацию.
